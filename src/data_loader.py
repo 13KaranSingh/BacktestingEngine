@@ -70,6 +70,8 @@ class DataLoader:
         working = working[REQUIRED_OHLCV_COLUMNS].copy()
         working["Date"] = pd.to_datetime(working["Date"], errors="coerce")
         working = working.drop_duplicates(subset="Date").sort_values("Date").reset_index(drop=True)
+        if working["Date"].isnull().any():
+            raise DataValidationError("Null timestamps detected in Date column.")
 
         for column in ["Open", "High", "Low", "Close", "Volume"]:
             working[column] = pd.to_numeric(working[column], errors="coerce")
