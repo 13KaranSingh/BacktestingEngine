@@ -29,6 +29,7 @@ st.set_page_config(page_title="Systematic Trading Backtester", layout="wide")
 def clear_results() -> None:
     st.session_state.backtest_result = None
     st.session_state.parameter_sweep = None
+    st.session_state.parameter_sweep_strategy = None
 
 
 def build_strategy(strategy_name: str, params: dict[str, float | int]):
@@ -85,42 +86,67 @@ def run_backtest(
     return engine.run(data=data, strategy=strategy, portfolio=portfolio, config=config)
 
 
-def run_ma_parameter_sweep(
+def parameter_grid_for_strategy(strategy_name: str) -> list[dict[str, float | int]]:
+    if strategy_name == "Moving Average Crossover":
+        return [
+            {"short_window": short_window, "long_window": long_window}
+            for short_window in [5, 10, 20]
+            for long_window in [50, 100, 200]
+            if short_window < long_window
+        ]
+    if strategy_name == "Mean Reversion":
+        return [
+            {"lookback_window": lookback_window, "threshold_pct": threshold_pct}
+            for lookback_window in [10, 20, 30]
+            for threshold_pct in [0.02, 0.03, 0.05]
+        ]
+    return [
+        {"breakout_lookback": breakout_lookback, "exit_lookback": exit_lookback}
+        for breakout_lookback in [20, 50, 100]
+        for exit_lookback in [5, 10, 20]
+        if exit_lookback < breakout_lookback
+    ]
+
+
+def run_parameter_sweep(
     data: pd.DataFrame,
     ticker: str,
+    strategy_name: str,
     starting_cash: float,
     commission_pct: float,
     slippage_pct: float,
 ) -> pd.DataFrame:
     results: list[dict[str, float | int]] = []
-    for short_window in [5, 10, 20]:
-        for long_window in [50, 100, 200]:
-            if short_window >= long_window or len(data) <= long_window:
-                continue
-            result = run_backtest(
-                data=data,
-                ticker=ticker,
-                strategy_name="Moving Average Crossover",
-                strategy_params={"short_window": short_window, "long_window": long_window},
-                starting_cash=starting_cash,
-                commission_pct=commission_pct,
-                slippage_pct=slippage_pct,
-                stop_loss_pct=None,
-                take_profit_pct=None,
-                sizing_mode=SizingMode.ALL_IN.value,
-                fixed_fraction=1.0,
-            )
-            results.append(
-                {
-                    "short_window": short_window,
-                    "long_window": long_window,
-                    "sharpe_ratio": result.metrics["sharpe_ratio"],
-                    "total_return": result.metrics["total_return"],
-                    "max_drawdown": result.metrics["max_drawdown"],
-                }
-            )
+    parameter_grid = parameter_grid_for_strategy(strategy_name)
+
+    for strategy_params in parameter_grid:
+        if len(data) <= required_lookback(strategy_name, strategy_params):
+            continue
+        result = run_backtest(
+            data=data,
+            ticker=ticker,
+            strategy_name=strategy_name,
+            strategy_params=strategy_params,
+            starting_cash=starting_cash,
+            commission_pct=commission_pct,
+            slippage_pct=slippage_pct,
+            stop_loss_pct=None,
+            take_profit_pct=None,
+            sizing_mode=SizingMode.ALL_IN.value,
+            fixed_fraction=1.0,
+        )
+        row: dict[str, float | int] = dict(strategy_params)
+        row.update(
+            {
+                "sharpe_ratio": result.metrics["sharpe_ratio"],
+                "total_return": result.metrics["total_return"],
+                "max_drawdown": result.metrics["max_drawdown"],
+            }
+        )
+        results.append(row)
+
     if not results:
-        return pd.DataFrame(columns=["short_window", "long_window", "sharpe_ratio", "total_return", "max_drawdown"])
+        return pd.DataFrame()
     return pd.DataFrame(results).sort_values(
         by=["sharpe_ratio", "total_return", "max_drawdown"],
         ascending=[False, False, False],
@@ -186,6 +212,8 @@ def main() -> None:
         st.session_state.backtest_result = None
     if "parameter_sweep" not in st.session_state:
         st.session_state.parameter_sweep = None
+    if "parameter_sweep_strategy" not in st.session_state:
+        st.session_state.parameter_sweep_strategy = None
 
     loader = DataLoader()
     analyzer = PerformanceAnalyzer()
@@ -283,15 +311,18 @@ def main() -> None:
             st.error("Load data before running the parameter sweep.")
         else:
             try:
-                st.session_state.parameter_sweep = run_ma_parameter_sweep(
+                st.session_state.parameter_sweep = run_parameter_sweep(
                     data=st.session_state.loaded_data,
                     ticker=ticker,
+                    strategy_name=strategy_name,
                     starting_cash=starting_cash,
                     commission_pct=commission_pct,
                     slippage_pct=slippage_pct,
                 )
+                st.session_state.parameter_sweep_strategy = strategy_name
             except Exception as exc:  # noqa: BLE001
                 st.session_state.parameter_sweep = None
+                st.session_state.parameter_sweep_strategy = None
                 st.error(f"Parameter sweep failed: {exc}")
 
     if st.session_state.loaded_data is not None:
@@ -352,7 +383,8 @@ def main() -> None:
         )
 
     if st.session_state.parameter_sweep is not None:
-        st.subheader("Moving Average Parameter Sweep")
+        sweep_strategy_name = st.session_state.parameter_sweep_strategy or strategy_name
+        st.subheader(f"{sweep_strategy_name} Parameter Sweep")
         st.dataframe(st.session_state.parameter_sweep, width="stretch")
 
 
