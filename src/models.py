@@ -34,6 +34,7 @@ class Position:
     entry_date: pd.Timestamp
     entry_price: float
     current_price: float
+    entry_commission: float = 0.0
     side: str = "LONG"
 
     @property
