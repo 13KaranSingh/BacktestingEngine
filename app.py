@@ -26,6 +26,11 @@ from src.visualization import (
 st.set_page_config(page_title="Systematic Trading Backtester", layout="wide")
 
 
+def clear_results() -> None:
+    st.session_state.backtest_result = None
+    st.session_state.parameter_sweep = None
+
+
 def build_strategy(strategy_name: str, params: dict[str, float | int]):
     if strategy_name == "Moving Average Crossover":
         return MovingAverageCrossoverStrategy(
@@ -217,10 +222,10 @@ def main() -> None:
         benchmark_toggle = st.checkbox("Show Benchmark Comparison", value=True)
         refresh_data = st.checkbox("Refresh Data", value=False)
 
-        load_data = st.button("Load Data", use_container_width=True)
-        run_bt = st.button("Run Backtest", use_container_width=True)
-        run_sweep = st.button("Run Parameter Sweep", use_container_width=True)
-        reset = st.button("Reset", use_container_width=True)
+        load_data = st.button("Load Data", width="stretch")
+        run_bt = st.button("Run Backtest", width="stretch")
+        run_sweep = st.button("Run Parameter Sweep", width="stretch")
+        reset = st.button("Reset", width="stretch")
 
     if reset:
         for key in ["loaded_data", "backtest_result", "parameter_sweep"]:
@@ -228,19 +233,24 @@ def main() -> None:
         st.rerun()
 
     if load_data:
-        try:
-            loaded_data, cache_path = loader.get_data(
-                ticker=ticker,
-                start_date=str(start_date),
-                end_date=str(end_date),
-                refresh=refresh_data,
-            )
-            loader.validate_indicator_lookback(loaded_data, required_lookback(strategy_name, strategy_params))
-            st.session_state.loaded_data = loaded_data
-            st.success(f"Loaded {len(loaded_data)} rows from {cache_path}.")
-        except (DataValidationError, ValueError, FileNotFoundError) as exc:
+        clear_results()
+        if start_date >= end_date:
             st.session_state.loaded_data = None
-            st.error(str(exc))
+            st.error("Start date must be earlier than end date.")
+        else:
+            try:
+                loaded_data, cache_path = loader.get_data(
+                    ticker=ticker,
+                    start_date=str(start_date),
+                    end_date=str(end_date),
+                    refresh=refresh_data,
+                )
+                loader.validate_indicator_lookback(loaded_data, required_lookback(strategy_name, strategy_params))
+                st.session_state.loaded_data = loaded_data
+                st.success(f"Loaded {len(loaded_data)} rows from {cache_path}.")
+            except (DataValidationError, ValueError, FileNotFoundError) as exc:
+                st.session_state.loaded_data = None
+                st.error(str(exc))
 
     if run_bt:
         if st.session_state.loaded_data is None:
@@ -265,26 +275,31 @@ def main() -> None:
                     fixed_fraction=fixed_fraction,
                 )
             except Exception as exc:  # noqa: BLE001
+                st.session_state.backtest_result = None
                 st.error(f"Backtest failed: {exc}")
 
     if run_sweep:
         if st.session_state.loaded_data is None:
             st.error("Load data before running the parameter sweep.")
         else:
-            st.session_state.parameter_sweep = run_ma_parameter_sweep(
-                data=st.session_state.loaded_data,
-                ticker=ticker,
-                starting_cash=starting_cash,
-                commission_pct=commission_pct,
-                slippage_pct=slippage_pct,
-            )
+            try:
+                st.session_state.parameter_sweep = run_ma_parameter_sweep(
+                    data=st.session_state.loaded_data,
+                    ticker=ticker,
+                    starting_cash=starting_cash,
+                    commission_pct=commission_pct,
+                    slippage_pct=slippage_pct,
+                )
+            except Exception as exc:  # noqa: BLE001
+                st.session_state.parameter_sweep = None
+                st.error(f"Parameter sweep failed: {exc}")
 
     if st.session_state.loaded_data is not None:
         st.subheader("Loaded Data")
-        st.dataframe(st.session_state.loaded_data.tail(10), use_container_width=True)
+        st.dataframe(st.session_state.loaded_data.tail(10), width="stretch")
 
     result = st.session_state.backtest_result
-    if result is not None:
+    if result is not None and st.session_state.loaded_data is not None:
         st.subheader("Strategy Summary")
         st.write(f"Strategy: `{result.strategy_name}`")
         st.json(result.strategy_params)
@@ -309,20 +324,20 @@ def main() -> None:
 
         st.plotly_chart(
             build_price_chart(st.session_state.loaded_data, result.trade_history),
-            use_container_width=True,
+            width="stretch",
         )
-        st.plotly_chart(build_equity_curve_chart(result.equity_curve), use_container_width=True)
-        st.plotly_chart(build_drawdown_chart(result.drawdown_series), use_container_width=True)
+        st.plotly_chart(build_equity_curve_chart(result.equity_curve), width="stretch")
+        st.plotly_chart(build_drawdown_chart(result.drawdown_series), width="stretch")
 
         if benchmark_toggle:
             st.plotly_chart(
                 build_benchmark_comparison_chart(result.equity_curve, result.benchmark_curve),
-                use_container_width=True,
+                width="stretch",
             )
 
         st.subheader("Trade History")
         trade_summary = analyzer.build_trade_summary(result.trade_history)
-        st.dataframe(trade_summary, use_container_width=True)
+        st.dataframe(trade_summary, width="stretch")
         st.download_button(
             "Download Trades CSV",
             data=to_csv_bytes(trade_summary),
@@ -338,7 +353,7 @@ def main() -> None:
 
     if st.session_state.parameter_sweep is not None:
         st.subheader("Moving Average Parameter Sweep")
-        st.dataframe(st.session_state.parameter_sweep, use_container_width=True)
+        st.dataframe(st.session_state.parameter_sweep, width="stretch")
 
 
 if __name__ == "__main__":
